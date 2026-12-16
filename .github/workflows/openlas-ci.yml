@@ -1,0 +1,127 @@
+name: Openlas CI
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - 'startingprompt.txt'
+      - '**.md'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: openlas-ci
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Extract batch zips
+        run: |
+          shopt -s nullglob
+          zips=(batch-*.zip)
+          if [ ${#zips[@]} -eq 0 ]; then
+            echo "No batch zip found."
+            exit 0
+          fi
+          for z in "${zips[@]}"; do
+            echo "Extracting $z"
+            unzip -o "$z"
+            git rm -f "$z"
+          done
+          git config user.name "openlas-ci"
+          git config user.email "openlas-ci@users.noreply.github.com"
+          git add -A
+          git commit -m "chore: apply batch zip(s)"
+          git push
+
+      - name: Check project exists
+        id: proj
+        run: |
+          if [ -f pubspec.yaml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+            echo "No pubspec.yaml yet. Waiting for batch-B1.zip."
+          fi
+
+      - name: Setup Java
+        if: steps.proj.outputs.exists == 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Setup Flutter
+        if: steps.proj.outputs.exists == 'true'
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          cache: true
+
+      - name: Flutter version
+        if: steps.proj.outputs.exists == 'true'
+        run: flutter --version
+
+      - name: Generate Android platform if missing
+        if: steps.proj.outputs.exists == 'true'
+        run: |
+          if [ ! -d android ]; then
+            flutter create --platforms=android --org com.openlas --project-name openlas .
+            GRADLE=$(ls android/app/build.gradle.kts android/app/build.gradle 2>/dev/null | head -1)
+            sed -i 's/com\.openlas\.openlas/com.openlas.app/g' "$GRADLE"
+            OLD=android/app/src/main/kotlin/com/openlas/openlas
+            NEW=android/app/src/main/kotlin/com/openlas/app
+            if [ -d "$OLD" ]; then
+              mkdir -p "$NEW"
+              mv "$OLD"/* "$NEW"/
+              rmdir "$OLD"
+              sed -i 's/package com\.openlas\.openlas/package com.openlas.app/' "$NEW/MainActivity.kt"
+            fi
+            git config user.name "openlas-ci"
+            git config user.email "openlas-ci@users.noreply.github.com"
+            git add -A
+            git commit -m "chore: generate android platform (com.openlas.app)"
+            git push
+          else
+            echo "android folder already exists."
+          fi
+
+      - name: Get dependencies
+        if: steps.proj.outputs.exists == 'true'
+        run: flutter pub get
+
+      - name: Run code generation if used
+        if: steps.proj.outputs.exists == 'true'
+        run: |
+          if grep -q "build_runner" pubspec.yaml; then
+            dart run build_runner build --delete-conflicting-outputs
+          else
+            echo "No build_runner in pubspec.yaml."
+          fi
+
+      - name: Analyze
+        if: steps.proj.outputs.exists == 'true'
+        run: flutter analyze
+
+      - name: Test
+        if: steps.proj.outputs.exists == 'true'
+        run: flutter test
+
+      - name: Build debug APK
+        if: steps.proj.outputs.exists == 'true'
+        run: flutter build apk --debug
+
+      - name: Upload APK
+        if: steps.proj.outputs.exists == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: openlas-debug-apk
+          path: build/app/outputs/flutter-apk/app-debug.apk
