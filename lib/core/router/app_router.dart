@@ -1,6 +1,14 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:openlas/features/ai_assistant/presentation/ai_assistant_screen.dart';
+import 'package:openlas/features/auth/auth_providers.dart';
+import 'package:openlas/features/auth/presentation/forgot_password_screen.dart';
+import 'package:openlas/features/auth/presentation/login_screen.dart';
+import 'package:openlas/features/auth/presentation/sign_up_screen.dart';
+import 'package:openlas/features/auth/presentation/upgrade_screen.dart';
 import 'package:openlas/features/calendar/presentation/calendar_screen.dart';
 import 'package:openlas/features/habits/presentation/habits_screen.dart';
 import 'package:openlas/features/home/presentation/home_screen.dart';
@@ -13,12 +21,60 @@ abstract final class AppRoutes {
   static const String habits = '/habits';
   static const String calendar = '/calendar';
   static const String assistant = '/assistant';
+
+  static const String login = '/auth/login';
+  static const String signUp = '/auth/signup';
+  static const String forgotPassword = '/auth/forgot';
+  static const String upgrade = '/upgrade';
+}
+
+/// Tells the router to re-check redirects whenever the auth state changes.
+class _AuthRefreshNotifier extends ChangeNotifier {
+  _AuthRefreshNotifier(Stream<Object?> stream) {
+    _subscription = stream.listen((_) => notifyListeners());
+  }
+
+  late final StreamSubscription<Object?> _subscription;
+
+  @override
+  void dispose() {
+    unawaited(_subscription.cancel());
+    super.dispose();
+  }
 }
 
 final appRouterProvider = Provider<GoRouter>((ref) {
+  final repository = ref.watch(authRepositoryProvider);
+  final refresh = _AuthRefreshNotifier(repository.authStateChanges());
+  ref.onDispose(refresh.dispose);
+
   return GoRouter(
     initialLocation: AppRoutes.home,
+    refreshListenable: refresh,
+    redirect: (context, state) {
+      final loggedIn = repository.currentUser != null;
+      final isAuthRoute = state.matchedLocation.startsWith('/auth');
+      if (!loggedIn && !isAuthRoute) return AppRoutes.login;
+      if (loggedIn && isAuthRoute) return AppRoutes.home;
+      return null;
+    },
     routes: [
+      GoRoute(
+        path: AppRoutes.login,
+        builder: (context, state) => const LoginScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.signUp,
+        builder: (context, state) => const SignUpScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.forgotPassword,
+        builder: (context, state) => const ForgotPasswordScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.upgrade,
+        builder: (context, state) => const UpgradeScreen(),
+      ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
             ShellScaffold(navigationShell: navigationShell),
