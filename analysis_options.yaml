@@ -4,8 +4,11 @@ analyzer:
   exclude:
     - "**/*.g.dart"
     - "**/*.freezed.dart"
-    - build/**
-    - android/**
+  errors:
+    # TEMPORARY (see startingprompt.txt, decisions log): Flutter moved Material
+    # into the standalone package material_ui. package:flutter/material.dart
+    # still works but is deprecated. Remove this line when we migrate.
+    deprecated_member_use: ignore
 
 linter:
   rules:
