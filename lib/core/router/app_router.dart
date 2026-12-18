@@ -12,6 +12,10 @@ import 'package:openlas/features/auth/presentation/upgrade_screen.dart';
 import 'package:openlas/features/calendar/presentation/calendar_screen.dart';
 import 'package:openlas/features/habits/presentation/habits_screen.dart';
 import 'package:openlas/features/home/presentation/home_screen.dart';
+import 'package:openlas/features/profile/presentation/onboarding_screen.dart';
+import 'package:openlas/features/profile/presentation/profile_screen.dart';
+import 'package:openlas/features/profile/presentation/startup_loading_screen.dart';
+import 'package:openlas/features/profile/profile_providers.dart';
 import 'package:openlas/features/shell/presentation/shell_scaffold.dart';
 import 'package:openlas/features/workout/presentation/workout_screen.dart';
 
@@ -26,6 +30,10 @@ abstract final class AppRoutes {
   static const String signUp = '/auth/signup';
   static const String forgotPassword = '/auth/forgot';
   static const String upgrade = '/upgrade';
+
+  static const String onboarding = '/onboarding';
+  static const String profile = '/profile';
+  static const String loading = '/loading';
 }
 
 /// Tells the router to re-check redirects whenever the auth state changes.
@@ -35,6 +43,9 @@ class _AuthRefreshNotifier extends ChangeNotifier {
   }
 
   late final StreamSubscription<Object?> _subscription;
+
+  /// Re-run the redirect (used when the onboarding status changes).
+  void ping() => notifyListeners();
 
   @override
   void dispose() {
@@ -47,15 +58,32 @@ final appRouterProvider = Provider<GoRouter>((ref) {
   final repository = ref.watch(authRepositoryProvider);
   final refresh = _AuthRefreshNotifier(repository.authStateChanges());
   ref.onDispose(refresh.dispose);
+  ref.listen(onboardingStateProvider, (previous, next) => refresh.ping());
 
   return GoRouter(
     initialLocation: AppRoutes.home,
     refreshListenable: refresh,
     redirect: (context, state) {
-      final loggedIn = repository.currentUser != null;
-      final isAuthRoute = state.matchedLocation.startsWith('/auth');
-      if (!loggedIn && !isAuthRoute) return AppRoutes.login;
-      if (loggedIn && isAuthRoute) return AppRoutes.home;
+      final user = repository.currentUser;
+      final location = state.matchedLocation;
+      final isAuthRoute = location.startsWith('/auth');
+
+      if (user == null) return isAuthRoute ? null : AppRoutes.login;
+
+      // Signed in: wait until we know THIS user's onboarding status.
+      final onboarding = ref.read(onboardingStateProvider);
+      final known = onboarding.value;
+      if (known == null || known.userId != user.id || onboarding.isLoading) {
+        return location == AppRoutes.loading ? null : AppRoutes.loading;
+      }
+
+      if (known.status == OnboardingStatus.needed) {
+        return location == AppRoutes.onboarding ? null : AppRoutes.onboarding;
+      }
+
+      final isSetupRoute =
+          location == AppRoutes.loading || location == AppRoutes.onboarding;
+      if (isAuthRoute || isSetupRoute) return AppRoutes.home;
       return null;
     },
     routes: [
@@ -74,6 +102,18 @@ final appRouterProvider = Provider<GoRouter>((ref) {
       GoRoute(
         path: AppRoutes.upgrade,
         builder: (context, state) => const UpgradeScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.loading,
+        builder: (context, state) => const StartupLoadingScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.onboarding,
+        builder: (context, state) => const OnboardingScreen(),
+      ),
+      GoRoute(
+        path: AppRoutes.profile,
+        builder: (context, state) => const ProfileScreen(),
       ),
       StatefulShellRoute.indexedStack(
         builder: (context, state, navigationShell) =>
